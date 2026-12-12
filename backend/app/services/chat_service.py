@@ -206,6 +206,120 @@ EXPLANATION APPROACH:
 """
 
 
+class _StreamSanitizer:
+    """
+    Incrementally filters <think>/<thought> blocks (even split across SSE chunks)
+    and untagged reasoning preambles from streamed LLM content tokens.
+    """
+
+    def __init__(self, cleaner_fn):
+        self._cleaner_fn = cleaner_fn
+        self._leading_buf = ""
+        self._leading_done = False
+        self._in_think = False
+        self._tag_tail = ""
+
+    def _strip_think_tags(self, chunk: str) -> str:
+        text = self._tag_tail + chunk
+        self._tag_tail = ""
+        out_parts: List[str] = []
+        i = 0
+        lower = text.lower()
+
+        while i < len(text):
+            if self._in_think:
+                end_think = lower.find("</think>", i)
+                end_thought = lower.find("</thought>", i)
+                candidates = [idx for idx in (end_think, end_thought) if idx != -1]
+                if candidates:
+                    end_idx = min(candidates)
+                    tag_len = 8 if end_idx == end_think else 10
+                    i = end_idx + tag_len
+                    self._in_think = False
+                    continue
+                # Retain small tail in case closing tag spans chunk boundary
+                self._tag_tail = text[max(i, len(text) - 10):]
+                return "".join(out_parts)
+
+            lt_idx = text.find("<", i)
+            if lt_idx == -1:
+                out_parts.append(text[i:])
+                return "".join(out_parts)
+
+            out_parts.append(text[i:lt_idx])
+            rem_lower = lower[lt_idx:]
+            if rem_lower.startswith("<think>"):
+                self._in_think = True
+                i = lt_idx + 7
+            elif rem_lower.startswith("<thought>"):
+                self._in_think = True
+                i = lt_idx + 9
+            elif len(rem_lower) < 9 and ("<think>".startswith(rem_lower) or "<thought>".startswith(rem_lower)):
+                self._tag_tail = text[lt_idx:]
+                return "".join(out_parts)
+            else:
+                out_parts.append("<")
+                i = lt_idx + 1
+
+        return "".join(out_parts)
+
+    def feed(self, token: str) -> str:
+        if not token:
+            return ""
+
+        clean_tok = self._strip_think_tags(token)
+        if not clean_tok:
+            return ""
+
+        if self._leading_done:
+            return clean_tok
+
+        self._leading_buf += clean_tok
+        stripped = self._leading_buf.lstrip()
+        if not stripped:
+            return ""
+
+        # If answer immediately begins with a Markdown header, flush right away
+        if stripped.startswith("#"):
+            self._leading_done = True
+            out = stripped
+            self._leading_buf = ""
+            return out
+
+        if ChatService._starts_like_preamble(self._leading_buf):
+            start_idx = ChatService._find_structured_answer_start(self._leading_buf)
+            if start_idx is not None:
+                out = self._leading_buf[start_idx:].lstrip()
+                self._leading_done = True
+                self._leading_buf = ""
+                return out
+            if len(self._leading_buf) < 6000:
+                return ""
+            # Safety cap reached: flush cleaned text
+            self._leading_done = True
+            out = self._cleaner_fn(self._leading_buf)
+            self._leading_buf = ""
+            return out
+
+        if len(stripped) >= 24 or "\n" in stripped:
+            self._leading_done = True
+            out = self._leading_buf
+            self._leading_buf = ""
+            return out
+
+        return ""
+
+    def flush(self) -> str:
+        tail = self._tag_tail if not self._in_think else ""
+        self._tag_tail = ""
+        if not self._leading_done:
+            self._leading_done = True
+            combined = self._leading_buf + tail
+            self._leading_buf = ""
+            return self._cleaner_fn(combined)
+        return tail
+
+
 class ChatService:
     """
     Stage 8: Academic RAG Orchestrator for Anna University Assistant.
@@ -481,7 +595,7 @@ class ChatService:
     def _clean_thinking_and_preamble(self, text: str) -> str:
         """
         Strips internal reasoning tags (<think>...</think>, <thought>...</thought>)
-        and deliberation scratchpad text ('The user wants me to...', 'Thinking Process:')
+        and deliberation scratchpad text ('The user wants...', 'Let me structure...', 'Thinking Process:')
         so that models output only clean, student-facing academic answers.
         """
         if not text:
@@ -491,14 +605,74 @@ class ChatService:
         cleaned = re.sub(r"^<(think|thought)>.*", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
 
         # 2. Strip leading chain-of-thought deliberation preambles
-        preamble_pattern = (
-            r"^(?:The user wants me to|This is a meta-request|Let me reconsider|Let me draft the content|"
-            r"Looking at the system prompt|Let's check the syllabus|Thinking Process:|Chain of thought:|"
-            r"Okay, so the user wants|First, let's look at)"
-            r".*?(?=(?:\n\s*#{1,4}\s+|\n\s*\*\*[A-Z]|\n\s*1\.\s+[A-Z]))"
-        )
-        cleaned = re.sub(preamble_pattern, "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        # Prefer jumping directly to the first Markdown heading (# .. ####),
+        # and only fall back to bold section headers (**1. ...** or **Definition**) if no # heading exists.
+        if self._starts_like_preamble(cleaned):
+            start_idx = self._find_structured_answer_start(cleaned)
+            if start_idx is not None:
+                cleaned = cleaned[start_idx:]
         return cleaned.strip()
+
+    def _resolve_max_tokens(
+        self,
+        provider: str,
+        model: str,
+        answering_mode: str = "exam",
+        marks_format: str = "13-mark",
+    ) -> int:
+        """
+        Allocates sufficient completion token budget so reasoning models (e.g. NVIDIA Nemotron,
+        DeepSeek R1) do not truncate structured 13-mark answers mid-section.
+        """
+        provider_lower = (provider or "").lower()
+        model_lower = (model or "").lower()
+        if (
+            "nemotron" in model_lower
+            or "deepseek" in model_lower
+            or "r1" in model_lower
+            or provider_lower == "nvidia"
+        ):
+            return 12288
+        if answering_mode == "exam" and marks_format == "13-mark" and provider_lower != "groq":
+            return 8192
+        return 4096
+
+    @staticmethod
+    def _starts_like_preamble(text: str) -> bool:
+        stripped = text.lstrip().lower()
+        if not stripped:
+            return False
+        if stripped.startswith("<"):
+            return True
+        prefixes = (
+            "the user wants",
+            "i need to follow",
+            "this is a meta",
+            "let me ",
+            "let's ",
+            "thinking process",
+            "chain of thought",
+            "looking at the",
+            "okay, so",
+            "first, let",
+            "evidence [",
+        )
+        return any(stripped.startswith(p) or p.startswith(stripped) for p in prefixes)
+
+    @staticmethod
+    def _find_structured_answer_start(text: str) -> Optional[int]:
+        """Finds the start index of the actual Markdown answer heading after a scratchpad preamble."""
+        m_hash = re.search(r"(?:^|\n)(\s*#{1,4}\s+\S)", text)
+        if m_hash:
+            idx = m_hash.start(1)
+            if text[:idx].strip():
+                return idx
+        m_bold = re.search(r"(?:^|\n)(\s*\*\*(?:1\.|Definition|[A-Z][^*]{2,})\*\*)", text)
+        if m_bold:
+            idx = m_bold.start(1)
+            if text[:idx].strip():
+                return idx
+        return None
 
     def _build_context_prompt(
         self,
@@ -849,12 +1023,14 @@ class ChatService:
         model_lower = (model or "").lower()
         provider_lower = (provider or "").lower()
 
-        # Add explicit anti-scratchpad reminder for reasoning models
+        # Add explicit anti-scratchpad & structure reminder for reasoning models
         augmented_system_prompt = system_prompt
         if "nemotron" in model_lower or "deepseek" in model_lower or "r1" in model_lower or "qwen" in model_lower or provider_lower == "nvidia":
             augmented_system_prompt += (
-                "\n\nCRITICAL ENFORCEMENT: Begin immediately with the final formatted academic answer. "
-                "Do NOT output internal chain-of-thought, self-debate, scratchpad notes, or planning text."
+                "\n\nCRITICAL ENFORCEMENT: Begin immediately on line 1 with the Markdown heading `# <Topic Title>`. "
+                "Do NOT output internal chain-of-thought, planning notes, self-debate, or 'The user wants...' preambles. "
+                "Complete ALL numbered sections through Section 11 (Keyword Checklist) without cutting off early. "
+                "Cite sources using clean parentheses like `(Deep Learning, Source 1)` instead of CJK brackets."
             )
 
         is_strict_alternating = (
@@ -1065,7 +1241,7 @@ class ChatService:
             "model": model,
             "messages": messages,
             "temperature": max(0.0, min(1.0, temperature)),
-            "max_tokens": 4096,
+            "max_tokens": self._resolve_max_tokens(provider, model),
         }
 
         for attempt_idx, key in enumerate(candidate_keys):
@@ -1080,7 +1256,7 @@ class ChatService:
                 logger.info(
                     f"Calling LLM ({provider}) at {chat_completions_url} (model={model}, key #{attempt_idx+1}/{len(candidate_keys)})..."
                 )
-                async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=3.5)) as client:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=3.5)) as client:
                     res = await client.post(chat_completions_url, headers=headers, json=payload)
                     if res.status_code != 200:
                         diagnosis = self._diagnose_llm_error(res.status_code, res.text, payload["model"], provider)
@@ -1104,19 +1280,34 @@ class ChatService:
                         )
 
                         if should_try_fallback_model:
+                            target_provider = (fallback_provider or provider) if (fallback_base_url and fallback_base_url.strip()) else provider
                             logger.info(
                                 f"Model '{payload['model']}' encountered {diagnosis['title']} ({res.status_code}) on {provider}; automatically retrying with secondary model '{resolved_fallback}'..."
                             )
                             payload["model"] = resolved_fallback
+                            payload["max_tokens"] = self._resolve_max_tokens(target_provider, resolved_fallback)
+                            payload["messages"] = self._build_messages(
+                                system_prompt=system_prompt,
+                                history=history,
+                                user_prompt=user_prompt,
+                                raw_prompt=raw_prompt,
+                                provider=target_provider,
+                                model=resolved_fallback,
+                            )
                             retry_url = chat_completions_url
+                            retry_headers = dict(headers)
                             if fallback_base_url and fallback_base_url.strip():
-                                retry_url = self._resolve_endpoint(fallback_provider or provider, fallback_base_url.strip())
-                            res = await client.post(retry_url, headers=headers, json=payload)
+                                retry_url = self._resolve_endpoint(target_provider, fallback_base_url.strip())
+                                fb_key = (fallback_api_key or "").strip()
+                                if fb_key and fb_key not in ("lmstudio", "ollama"):
+                                    retry_headers["Authorization"] = f"Bearer {fb_key}"
+                            res = await client.post(retry_url, headers=retry_headers, json=payload)
                             if res.status_code == 200:
                                 self.last_status_notice = {
                                     "type": "info",
                                     "code": "FALLOVER_SUCCESS",
                                     "title": "Secondary Model Used",
+                                    "diagnosisTitle": diagnosis["title"],
                                     "message": f"Primary model '{model}' encountered {diagnosis['title']}. Switched to fallback model '{resolved_fallback}'.",
                                     "detail": diagnosis["detail"],
                                     "model": model,
@@ -1129,7 +1320,7 @@ class ChatService:
                         choices = data.get("choices", [])
                         if choices:
                             msg = choices[0].get("message", {})
-                            content = msg.get("content") or msg.get("reasoning_content") or ""
+                            content = msg.get("content") or ""
                             if content:
                                 return self._clean_thinking_and_preamble(content)
                     else:
@@ -1279,13 +1470,15 @@ class ChatService:
 
             if llm_text:
                 if status_notice and status_notice.get("code") == "FALLOVER_SUCCESS":
-                    failover_note = f"\n\n---\n*Notice: Primary model '{model}' encountered {status_notice.get('title')}. Completed using secondary model '{model_used}'.*"
+                    issue_label = status_notice.get("diagnosisTitle") or status_notice.get("title")
+                    failover_note = f"\n\n---\n*Notice: Primary model '{model}' encountered {issue_label}. Completed using secondary model '{model_used}'.*"
                     response_text = f"{llm_text}{failover_note}"
                 else:
                     response_text = llm_text
 
                 if citations and evidence_sufficient:
-                    sources_str = ", ".join(f"{c.docTitle} ({c.pageOrSection})" for c in citations[:2])
+                    unique_sources = list(dict.fromkeys(f"{c.docTitle} ({c.pageOrSection})" for c in citations))
+                    sources_str = ", ".join(unique_sources[:2])
                     response_text = f"{response_text}\n\n---\n*Prescribed Textbook Grounding: {sources_str}*"
             else:
                 alert_header = ""
@@ -1373,6 +1566,69 @@ class ChatService:
             sessionId=session_id,
             messageId=message_id,
         )
+
+    async def _iter_clean_stream_tokens(
+        self,
+        stream_res,
+        provider: str,
+    ) -> AsyncGenerator[str, None]:
+        """
+        Reads either buffered JSON or Server-Sent Events (SSE) from an httpx stream,
+        suppresses `reasoning_content` entirely, and strips <think>/<thought> tags
+        and untagged scratchpad preambles before yielding clean student-facing tokens.
+        """
+        content_type = stream_res.headers.get("content-type", "").lower()
+        if "application/json" in content_type:
+            body_bytes = await stream_res.aread()
+            try:
+                json_data = json.loads(body_bytes.decode("utf-8", errors="ignore"))
+                choices = json_data.get("choices", [])
+                if choices:
+                    msg = choices[0].get("message", {})
+                    full_text = msg.get("content") or ""
+                    clean_text = self._clean_thinking_and_preamble(full_text)
+                    if clean_text:
+                        for word in clean_text.split(" "):
+                            yield word + " "
+                            await asyncio.sleep(0.005)
+                return
+            except Exception as je:
+                logger.warning(f"Error parsing application/json stream payload: {je}")
+
+        sanitizer = _StreamSanitizer(self._clean_thinking_and_preamble)
+        chunk_count = 0
+        async for raw_line in stream_res.aiter_lines():
+            line = raw_line.strip()
+            if not line or line.startswith(":"):
+                continue
+            chunk_count += 1
+            if chunk_count <= 2:
+                logger.info(f"Stream chunk #{chunk_count} from {provider}: {line[:120]}")
+            if not line.startswith("data:"):
+                continue
+            data_str = line[5:].strip()
+            if data_str == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data_str)
+                choices = chunk.get("choices", [])
+                if not choices:
+                    continue
+                delta = choices[0].get("delta", {})
+                # Never emit delta["reasoning_content"] into the student answer stream
+                raw_token = delta.get("content") or delta.get("text") or ""
+                if not raw_token and chunk.get("text"):
+                    raw_token = chunk.get("text")
+                if raw_token:
+                    emitted = sanitizer.feed(raw_token)
+                    if emitted:
+                        yield emitted
+            except Exception:
+                continue
+
+        flushed = sanitizer.flush()
+        if flushed:
+            yield flushed
 
     async def stream_response(
         self, request: ChatRequest, user_id: str
@@ -1532,7 +1788,9 @@ class ChatService:
             "model": model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": 4096,
+            "max_tokens": self._resolve_max_tokens(
+                provider, model, request.answeringMode, request.examMarksFormat
+            ),
             "stream": True,
         }
 
@@ -1558,84 +1816,15 @@ class ChatService:
                 logger.info(
                     f"Initiating stream ({provider}) at {chat_completions_url} (model={model}, key #{key_idx+1}/{len(candidate_keys)})..."
                 )
-                async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=3.5)) as client:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=5.0)) as client:
                     async with client.stream("POST", chat_completions_url, headers=headers, json=payload) as stream_res:
                         if stream_res.status_code == 200:
-                            content_type = stream_res.headers.get("content-type", "").lower()
-                            # Handle providers or proxies that respond with a buffered JSON payload instead of raw SSE
-                            if "application/json" in content_type:
-                                body_bytes = await stream_res.aread()
-                                try:
-                                    json_data = json.loads(body_bytes.decode("utf-8", errors="ignore"))
-                                    choices = json_data.get("choices", [])
-                                    if choices:
-                                        msg = choices[0].get("message", {})
-                                        full_text = msg.get("content") or msg.get("reasoning_content") or ""
-                                        clean_text = self._clean_thinking_and_preamble(full_text)
-                                        if clean_text:
-                                            stream_successful = True
-                                            first_token_time = time.time()
-                                            accumulated_tokens.append(clean_text)
-                                            for word in clean_text.split(" "):
-                                                yield f"data: {json.dumps({'token': word + ' ', 'done': False, 'sessionId': session_id, 'messageId': message_id})}\n\n"
-                                                await asyncio.sleep(0.005)
-                                            break
-                                except Exception as je:
-                                    logger.warning(f"Error parsing application/json stream payload: {je}")
-
-                            chunk_count = 0
-                            in_think_tag = False
-                            async for raw_line in stream_res.aiter_lines():
-                                line = raw_line.strip()
-                                if not line or line.startswith(":"):
-                                    continue
-                                chunk_count += 1
-                                if chunk_count <= 2:
-                                    logger.info(f"Stream chunk #{chunk_count} from {provider}: {line[:120]}")
-                                if not line.startswith("data:"):
-                                    continue
-                                data_str = line[5:].strip()
-                                if data_str == "[DONE]":
-                                    break
-                                try:
-                                    chunk = json.loads(data_str)
-                                    choices = chunk.get("choices", [])
-                                    if choices:
-                                        delta = choices[0].get("delta", {})
-                                        content_token = (
-                                            delta.get("content")
-                                            or delta.get("reasoning_content")
-                                            or delta.get("text")
-                                            or ""
-                                        )
-                                        if not content_token and chunk.get("text"):
-                                            content_token = chunk.get("text")
-
-                                        if content_token:
-                                            # Filter explicit <think>...</think> reasoning tokens
-                                            lower_tok = content_token.lower()
-                                            if "<think>" in lower_tok or "<thought>" in lower_tok:
-                                                in_think_tag = True
-                                                continue
-                                            if "</think>" in lower_tok or "</thought>" in lower_tok:
-                                                in_think_tag = False
-                                                continue
-                                            if in_think_tag:
-                                                continue
-
-                                            if first_token_time is None:
-                                                first_token_time = time.time()
-                                            accumulated_tokens.append(content_token)
-                                            stream_successful = True
-                                            chunk_data = {
-                                                "token": content_token,
-                                                "done": False,
-                                                "sessionId": session_id,
-                                                "messageId": message_id,
-                                            }
-                                            yield f"data: {json.dumps(chunk_data)}\n\n"
-                                except Exception:
-                                    continue
+                            async for clean_tok in self._iter_clean_stream_tokens(stream_res, provider):
+                                if first_token_time is None:
+                                    first_token_time = time.time()
+                                accumulated_tokens.append(clean_tok)
+                                stream_successful = True
+                                yield f"data: {json.dumps({'token': clean_tok, 'done': False, 'sessionId': session_id, 'messageId': message_id})}\n\n"
                             if stream_successful and accumulated_tokens:
                                 break
                         else:
@@ -1661,22 +1850,43 @@ class ChatService:
 
                             if should_try_fallback_model:
                                 fallback_target = resolved_fallback_model
+                                target_provider = (
+                                    (request.llmFallbackProvider or provider)
+                                    if (request.llmFallbackEndpoint and request.llmFallbackEndpoint.strip())
+                                    else provider
+                                )
                                 logger.info(
                                     f"Stream model '{payload['model']}' encountered {diagnosis['title']} ({stream_res.status_code}) on {provider}; automatically retrying with secondary model '{fallback_target}'..."
                                 )
                                 payload["model"] = fallback_target
+                                payload["max_tokens"] = self._resolve_max_tokens(
+                                    target_provider, fallback_target, request.answeringMode, request.examMarksFormat
+                                )
+                                payload["messages"] = self._build_messages(
+                                    system_prompt=system_prompt,
+                                    history=request.history,
+                                    user_prompt=user_prompt,
+                                    raw_prompt=request.prompt,
+                                    provider=target_provider,
+                                    model=fallback_target,
+                                )
 
                                 retry_url = chat_completions_url
+                                retry_headers = dict(headers)
                                 if request.llmFallbackEndpoint and request.llmFallbackEndpoint.strip():
-                                    retry_url = self._resolve_endpoint(request.llmFallbackProvider or provider, request.llmFallbackEndpoint.strip())
+                                    retry_url = self._resolve_endpoint(target_provider, request.llmFallbackEndpoint.strip())
+                                    fb_key = (fallback_api_key or "").strip()
+                                    if fb_key and fb_key not in ("lmstudio", "ollama"):
+                                        retry_headers["Authorization"] = f"Bearer {fb_key}"
 
-                                async with client.stream("POST", retry_url, headers=headers, json=payload) as retry_res:
+                                async with client.stream("POST", retry_url, headers=retry_headers, json=payload) as retry_res:
                                     if retry_res.status_code == 200:
                                         stream_successful = True
                                         status_notice = {
                                             "type": "info",
                                             "code": "FALLOVER_SUCCESS",
                                             "title": "Secondary Model Used",
+                                            "diagnosisTitle": diagnosis["title"],
                                             "message": f"Primary model '{original_model}' encountered {diagnosis['title']}. Switched to fallback model '{fallback_target}'.",
                                             "detail": diagnosis["detail"],
                                             "model": original_model,
@@ -1685,74 +1895,17 @@ class ChatService:
                                         # Yield immediate status notice event to UI
                                         yield f"data: {json.dumps({'statusNotice': status_notice, 'done': False, 'sessionId': session_id, 'messageId': message_id})}\n\n"
 
-                                        retry_content_type = retry_res.headers.get("content-type", "").lower()
-                                        if "application/json" in retry_content_type:
-                                            r_bytes = await retry_res.aread()
-                                            try:
-                                                r_json = json.loads(r_bytes.decode("utf-8", errors="ignore"))
-                                                r_choices = r_json.get("choices", [])
-                                                if r_choices:
-                                                    r_msg = r_choices[0].get("message", {})
-                                                    r_text = r_msg.get("content") or r_msg.get("reasoning_content") or ""
-                                                    clean_r_text = self._clean_thinking_and_preamble(r_text)
-                                                    if clean_r_text:
-                                                        first_token_time = time.time()
-                                                        accumulated_tokens.append(clean_r_text)
-                                                        for word in clean_r_text.split(" "):
-                                                            yield f"data: {json.dumps({'token': word + ' ', 'done': False, 'sessionId': session_id, 'messageId': message_id})}\n\n"
-                                                            await asyncio.sleep(0.005)
-                                                        break
-                                            except Exception:
-                                                pass
-
-                                        retry_in_think = False
-                                        async for raw_retry_line in retry_res.aiter_lines():
-                                            r_line = raw_retry_line.strip()
-                                            if not r_line or not r_line.startswith("data:"):
-                                                continue
-                                            data_str = r_line[5:].strip()
-                                            if data_str == "[DONE]":
-                                                break
-                                            try:
-                                                chunk = json.loads(data_str)
-                                                choices = chunk.get("choices", [])
-                                                if choices:
-                                                    delta = choices[0].get("delta", {})
-                                                    content_token = (
-                                                        delta.get("content")
-                                                        or delta.get("reasoning_content")
-                                                        or delta.get("text")
-                                                        or ""
-                                                    )
-                                                    if content_token:
-                                                        lower_tok = content_token.lower()
-                                                        if "<think>" in lower_tok or "<thought>" in lower_tok:
-                                                            retry_in_think = True
-                                                            continue
-                                                        if "</think>" in lower_tok or "</thought>" in lower_tok:
-                                                            retry_in_think = False
-                                                            continue
-                                                        if retry_in_think:
-                                                            continue
-
-                                                        if first_token_time is None:
-                                                            first_token_time = time.time()
-                                                        accumulated_tokens.append(content_token)
-                                                        chunk_data = {
-                                                            "token": content_token,
-                                                            "done": False,
-                                                            "sessionId": session_id,
-                                                            "messageId": message_id,
-                                                        }
-                                                        yield f"data: {json.dumps(chunk_data)}\n\n"
-                                            except Exception:
-                                                continue
+                                        async for clean_tok in self._iter_clean_stream_tokens(retry_res, target_provider):
+                                            if first_token_time is None:
+                                                first_token_time = time.time()
+                                            accumulated_tokens.append(clean_tok)
+                                            yield f"data: {json.dumps({'token': clean_tok, 'done': False, 'sessionId': session_id, 'messageId': message_id})}\n\n"
                                         if stream_successful and accumulated_tokens:
                                             break
                                     else:
                                         retry_err = await retry_res.aread()
                                         logger.warning(
-                                            f"{provider.upper()} retry returned HTTP {retry_res.status_code}: {retry_err.decode('utf-8', errors='ignore')[:300]}"
+                                            f"{target_provider.upper()} retry returned HTTP {retry_res.status_code}: {retry_err.decode('utf-8', errors='ignore')[:300]}"
                                         )
                             if key_idx + 1 < len(candidate_keys):
                                 logger.info(f"Failing over to fallback API key #{key_idx+2} for streaming...")
@@ -1767,12 +1920,14 @@ class ChatService:
         if stream_successful and accumulated_tokens:
             full_response = self._clean_thinking_and_preamble("".join(accumulated_tokens))
             if status_notice:
-                failover_note = f"\n\n---\n*Notice: Primary model '{original_model}' encountered {status_notice.get('title')}. Completed using secondary model '{payload['model']}'.*"
+                issue_label = status_notice.get("diagnosisTitle") or status_notice.get("title")
+                failover_note = f"\n\n---\n*Notice: Primary model '{original_model}' encountered {issue_label}. Completed using secondary model '{payload['model']}'.*"
                 full_response += failover_note
                 yield f"data: {json.dumps({'token': failover_note, 'done': False, 'sessionId': session_id, 'messageId': message_id})}\n\n"
 
             if citations and evidence_sufficient:
-                citation_footer = f"\n\n---\n*Prescribed Textbook Grounding: {', '.join(c.docTitle for c in citations[:2])}*"
+                unique_titles = list(dict.fromkeys(c.docTitle for c in citations))
+                citation_footer = f"\n\n---\n*Prescribed Textbook Grounding: {', '.join(unique_titles[:2])}*"
                 yield f"data: {json.dumps({'token': citation_footer, 'done': False, 'sessionId': session_id, 'messageId': message_id})}\n\n"
                 full_response += citation_footer
 

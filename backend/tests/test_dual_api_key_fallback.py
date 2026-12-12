@@ -420,3 +420,92 @@ def test_generate_response_informs_user_when_token_limit_exceeded():
 
     asyncio.run(_run())
 
+
+def test_stream_sanitizer_strips_nemotron_preambles_and_split_think_tags():
+    """
+    Verify _StreamSanitizer strips split <think> tags AND untagged Nemotron planning preambles
+    while preserving the clean structured Markdown answer from the heading onward.
+    """
+    from app.services.chat_service import _StreamSanitizer
+
+    # 1. Untagged scratchpad preamble followed by structured answer heading
+    sanitizer1 = _StreamSanitizer(chat_service._clean_thinking_and_preamble)
+    chunks1 = [
+        "The user wants a comprehensive ",
+        "13-mark examination answer on RNN.\n",
+        "Let me structure this:\n1. Introduction\n2. Architecture\n\n",
+        "# Recurrent Neural Network (RNN)\n\n",
+        "## 1. Introduction and Definition\nA **Recurrent Neural Network**...",
+    ]
+    out1 = "".join(sanitizer1.feed(c) for c in chunks1) + sanitizer1.flush()
+    assert out1.startswith("# Recurrent Neural Network (RNN)")
+    assert "The user wants" not in out1
+    assert "Let me structure" not in out1
+    assert "## 1. Introduction and Definition" in out1
+
+    # 2. Split <think>...</think> across multiple SSE chunks
+    sanitizer2 = _StreamSanitizer(chat_service._clean_thinking_and_preamble)
+    chunks2 = [
+        "<th",
+        "ink>Internal chain of thought ",
+        "should never leak.</th",
+        "ink>\n\n# CNN Architecture\n\nContent here.",
+    ]
+    out2 = "".join(sanitizer2.feed(c) for c in chunks2) + sanitizer2.flush()
+    assert out2.strip().startswith("# CNN Architecture")
+    assert "Internal chain of thought" not in out2
+
+
+def test_iter_clean_stream_tokens_ignores_reasoning_content():
+    """
+    Verify NVIDIA Nemotron SSE chunks containing `delta.reasoning_content` are NOT emitted,
+    and only `delta.content` is streamed cleanly.
+    """
+    import asyncio
+    import json
+
+    class FakeStreamRes:
+        headers = {"content-type": "text/event-stream"}
+
+        async def aiter_lines(self):
+            events = [
+                {"choices": [{"delta": {"reasoning_content": "The user wants me to plan 11 sections..."}}]},
+                {"choices": [{"delta": {"reasoning_content": "Let me draft carefully..."}}]},
+                {"choices": [{"delta": {"content": "# Recurrent Neural Network (RNN)\n\n"}}]},
+                {"choices": [{"delta": {"content": "## 1. Introduction and Definition\nFormal definition."}}]},
+            ]
+            for ev in events:
+                yield f"data: {json.dumps(ev)}"
+            yield "data: [DONE]"
+
+    async def _run():
+        emitted = []
+        async for tok in chat_service._iter_clean_stream_tokens(FakeStreamRes(), "nvidia"):
+            emitted.append(tok)
+        full = "".join(emitted)
+        assert full.startswith("# Recurrent Neural Network (RNN)")
+        assert "The user wants" not in full
+        assert "Let me draft" not in full
+        assert "Formal definition." in full
+
+    asyncio.run(_run())
+
+
+def test_resolve_max_tokens_and_clean_thinking_preamble_nemotron():
+    """
+    Verify reasoning models like Nemotron receive expanded token budget (12288)
+    and full preamble removal works for Nemotron deliberation phrases.
+    """
+    assert chat_service._resolve_max_tokens("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", "exam", "13-mark") == 12288
+    assert chat_service._resolve_max_tokens("groq", "qwen/qwen3.8-27b", "exam", "13-mark") == 4096
+
+    raw = (
+        "The user wants a comprehensive 13-mark examination answer on RNN NETWORK.\n"
+        "Let me structure this:\n1. Intro\nLet me compose\n"
+        "# Recurrent Neural Network (RNN)\n\n## 1. Introduction and Definition\nClean text."
+    )
+    cleaned = chat_service._clean_thinking_and_preamble(raw)
+    assert cleaned.startswith("# Recurrent Neural Network (RNN)")
+    assert "The user wants" not in cleaned
+    assert "Let me compose" not in cleaned
+
