@@ -10,7 +10,7 @@ logger = logging.getLogger("anna_rag.indexing")
 
 def _sanitize_metadata(chunk_data: Dict[str, Any]) -> Dict[str, Union[str, int, float, bool]]:
     """
-    Chroma metadata requires string, int, float, or bool values.
+    Qdrant payload metadata requires string, int, float, or bool values.
     Sanitizes None values and complex types.
     """
     return {
@@ -30,7 +30,7 @@ class IndexingService:
     """
     Child Chunks Vector Indexing Service.
     Batches child chunks, generates 1024-dim Jina passage embeddings,
-    and upserts into Chroma Cloud (or local persistent collection).
+    and upserts into the primary Qdrant collection.
     """
 
     async def index_child_chunks(
@@ -39,7 +39,7 @@ class IndexingService:
         batch_size: int = 64,
     ) -> int:
         """
-        Embeds child chunks with Jina retrieval.passage and upserts to Chroma Cloud.
+        Embeds child chunks with Jina retrieval.passage and upserts to Qdrant.
         """
         if not chunks:
             return 0
@@ -82,7 +82,7 @@ class IndexingService:
             ids = [chunk["chunk_id"] for chunk in batch]
             metadatas = [_sanitize_metadata(chunk) for chunk in batch]
 
-            # Upsert into Chroma Cloud collection
+            # Upsert into Qdrant collection
             collection.upsert(
                 ids=ids,
                 documents=texts,
@@ -90,7 +90,7 @@ class IndexingService:
                 metadatas=metadatas,
             )
             indexed_count += len(batch)
-            logger.info(f"Indexed batch [{indexed_count}/{total_chunks}] child chunks in Chroma Cloud.")
+            logger.info(f"Indexed batch [{indexed_count}/{total_chunks}] child chunks in Qdrant.")
 
         # Sync with BM25 Index for Hybrid Search
         try:
@@ -103,12 +103,12 @@ class IndexingService:
 
     def delete_document_vectors(self, document_id: str) -> None:
         """
-        Removes all vectors associated with a document_id from Chroma and BM25.
+        Removes all vectors associated with a document_id from Qdrant and BM25.
         """
         try:
             collection = vector_store.collection
             collection.delete(where={"document_id": document_id})
-            logger.info(f"Deleted vectors for document_id={document_id} from Chroma collection.")
+            logger.info(f"Deleted vectors for document_id={document_id} from Qdrant collection.")
         except Exception as e:
             logger.warning(f"Error deleting vectors for document {document_id}: {e}")
 
@@ -119,7 +119,7 @@ class IndexingService:
             logger.warning(f"Error removing document {document_id} from BM25: {e}")
 
     def count(self) -> int:
-        """Returns the current vector count in Chroma."""
+        """Returns the current vector count in Qdrant."""
         return vector_store.count()
 
 

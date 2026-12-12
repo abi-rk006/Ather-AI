@@ -1,6 +1,6 @@
 # Anna University RAG Study Assistant — Backend (Firebase Version 1)
 
-This backend implements the **Firebase Version 1** architecture for the Anna University RAG Study Assistant. It decouples application management (Firebase Authentication + Cloud Firestore) from the future retrieval and LLM engine (BM25 + Chroma), strictly maintaining clean service interfaces without heavy pipelines.
+This backend implements the **Firebase Version 1** architecture for the Anna University RAG Study Assistant. It decouples application management (Firebase Authentication + Cloud Firestore) from the retrieval and LLM engine (BM25 + Qdrant), strictly maintaining clean service interfaces without heavy pipelines.
 
 ---
 
@@ -17,7 +17,7 @@ This backend implements the **Firebase Version 1** architecture for the Anna Uni
   * `users/{userId}/settings/preferences`: User mode preferences, search scopes, and theme.
   * `users/{userId}/progress/{progressId}`: Study history, topics completed, and quiz metrics.
 * **File Storage**: Local uploads directory (`./storage_uploads`) with Firebase Storage bucket support.
-* **Retrieval & LLM Services**: Maintained as separate, clean service interfaces (`chat_service.py` & `retrieval_service.py`), ready for Chroma + BM25 integration without redesigning frontend or Firestore models.
+* **Retrieval & LLM Services**: Maintained as separate, clean service interfaces (`chat_service.py` & `retrieval_service.py`), powered by Qdrant + BM25 integration without redesigning frontend or Firestore models.
 
 ---
 

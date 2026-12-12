@@ -110,15 +110,15 @@ async def vector_search(
     top_k: int = 15,
 ) -> Dict[str, Any]:
     """
-    Search Chroma Cloud using Jina query vector embeddings.
+    Search Qdrant using Jina query vector embeddings.
     
     1. Jina generates question vector with task='retrieval.query'.
-    2. Chroma Cloud queries cosine nearest neighbors on child chunks.
+    2. Qdrant queries cosine nearest neighbors on child chunks.
     3. Filter by subject_id and source_scope (primary_textbook vs student_document).
     """
     collection = vector_store.collection
     if collection.count() == 0:
-        logger.debug("Chroma collection is currently empty; returning empty vector query results.")
+        logger.debug("Qdrant collection is currently empty; returning empty vector query results.")
         return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
 
     # Step 1: Generate query vector with Jina
@@ -144,7 +144,7 @@ async def vector_search(
     elif len(where_conditions) > 1:
         where_clause = {"$and": where_conditions}
 
-    # Step 3: Query Chroma Cloud collection
+    # Step 3: Query Qdrant collection
     try:
         results = collection.query(
             query_embeddings=query_vector,
@@ -154,7 +154,7 @@ async def vector_search(
         )
         return results
     except Exception as e:
-        logger.warning(f"Chroma query with filter {where_clause} failed ({e}), attempting unfiltered query.")
+        logger.warning(f"Qdrant query with filter {where_clause} failed ({e}), attempting unfiltered query.")
         try:
             return collection.query(
                 query_embeddings=query_vector,
@@ -162,14 +162,14 @@ async def vector_search(
                 include=["documents", "metadatas", "distances"],
             )
         except Exception as e2:
-            logger.error(f"Unfiltered Chroma query also failed: {e2}")
+            logger.error(f"Unfiltered Qdrant query also failed: {e2}")
             return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
 
 
 class RetrievalService:
     """
     Hybrid Retrieval Service connecting Jina AI embeddings,
-    Chroma Cloud vector search, BM25 Okapi, Reciprocal Rank Fusion (RRF),
+    Qdrant vector search, BM25 Okapi, Reciprocal Rank Fusion (RRF),
     and Structure-Aware Parent Context Expansion.
     """
 
@@ -178,7 +178,7 @@ class RetrievalService:
     ) -> RetrievalSearchResponse:
         """
         Retrieval Mode Pipeline:
-        1. BM25 keyword matching + Jina query embedding with Chroma Cloud semantic matching.
+        1. BM25 keyword matching + Jina query embedding with Qdrant semantic matching.
         2. Reciprocal Rank Fusion (RRF, k=60) combining vector and BM25 candidate ranks.
         3. Deduplication of overlapping child chunks under the same parent section.
         4. Sort by relevance or page order.
@@ -200,7 +200,7 @@ class RetrievalService:
                 ),
             )
 
-        # 1. Semantic Vector Search via Jina + Chroma/Qdrant
+        # 1. Semantic Vector Search via Jina + Qdrant
         cand_k = max(request.top_k, 25)
         vector_results = await vector_search(
             question=request.query,

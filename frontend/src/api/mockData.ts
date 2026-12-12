@@ -42,7 +42,7 @@ export const INITIAL_SETTINGS: AppSettings = {
   },
   storage: {
     sqliteStatus: 'connected',
-    chromaStatus: 'connected',
+    qdrantStatus: 'connected',
     collectionName: 'anna_university_child_chunks_v1',
   },
 };

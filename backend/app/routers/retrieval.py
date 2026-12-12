@@ -16,7 +16,7 @@ async def search_retrieval_passages(
 ):
     """
     Dedicated Retrieval Mode search endpoint:
-    - Hybrid BM25 keyword + Jina query vector search over Chroma Cloud.
+    - Hybrid BM25 keyword + Jina query vector search over Qdrant.
     - Reciprocal Rank Fusion (RRF, k=60).
     - Deduplication of overlapping child chunks.
     - Exact verbatim original text passages with book, chapter, and page citations.

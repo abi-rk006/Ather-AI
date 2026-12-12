@@ -216,7 +216,7 @@ export const DocumentViewer: React.FC = () => {
           <div className="p-space-sm bg-surface-container-low border-t border-outline-variant/30 flex items-center justify-between text-outline text-xs">
             <span className="flex items-center gap-1 text-[11px]">
               <span className="material-symbols-outlined text-[14px] text-primary">verified</span>
-              Chroma: 12ms
+              Qdrant: 12ms
             </span>
             <button
               onClick={() => {

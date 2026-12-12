@@ -182,7 +182,7 @@ My Question: What are the primary technical considerations, definitions, and imp
               <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
               <span className="font-semibold text-on-surface">{settings.selectedModel}</span>
               <span className="text-outline">•</span>
-              <span className="text-outline">Live Chroma Cloud</span>
+              <span className="text-outline">Live Qdrant DB</span>
             </div>
 
             <button
@@ -280,7 +280,7 @@ My Question: What are the primary technical considerations, definitions, and imp
                     Anna University RAG Study Assistant
                   </h2>
                   <p className="font-body text-xs sm:text-sm text-on-surface-variant leading-relaxed">
-                    Powered by FastAPI, Chroma Cloud, and Jina AI embeddings. Grounded directly in prescribed textbook chapters and Regulation 2021 syllabus requirements.
+                    Powered by FastAPI, Qdrant Vector DB, and Jina AI embeddings. Grounded directly in prescribed textbook chapters and Regulation 2021 syllabus requirements.
                   </p>
                 </div>
 

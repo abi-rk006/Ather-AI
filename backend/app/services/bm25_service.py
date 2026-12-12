@@ -26,7 +26,7 @@ def _tokenize(text: str) -> List[str]:
 class BM25IndexService:
     """
     In-memory BM25 Okapi index over child chunks.
-    Works in conjunction with Chroma Cloud for hybrid RRF retrieval.
+    Works in conjunction with Qdrant for hybrid RRF retrieval.
     """
 
     def __init__(self):

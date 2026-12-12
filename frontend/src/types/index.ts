@@ -112,7 +112,7 @@ export interface AppSettings {
   retrieval: RetrievalSettings;
   storage: {
     sqliteStatus: 'connected' | 'error';
-    chromaStatus: 'connected' | 'error';
+    qdrantStatus: 'connected' | 'error';
     collectionName: string;
   };
 }

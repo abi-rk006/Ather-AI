@@ -34,14 +34,15 @@ class Settings(BaseSettings):
     RERANKER_URL: str = "https://api.jina.ai/v1/rerank"
     RERANKER_TOP_N: int = 4
 
-    # Vector Store Provider ("qdrant" or "chroma")
+    # Primary Vector Store Provider (Qdrant)
     VECTOR_STORE_PROVIDER: str = "qdrant"
 
-    # Qdrant Vector Database (Docker container on port 6333 or Qdrant Cloud)
+    # Qdrant Vector Database (Docker on port 6333, Qdrant Cloud, or embedded local storage fallback)
     QDRANT_URL: str = "http://localhost:6333"
     QDRANT_CLUSTER_ENDPOINT: Optional[str] = None
     QDRANT_API_KEY: Optional[str] = ""
     QDRANT_COLLECTION_NAME: str = "anna_university_child_chunks_v1"
+    QDRANT_LOCAL_PATH: str = "./qdrant_storage"
 
     # LLM Inference Provider Configuration (Groq, LM Studio, Ollama, Custom URL, OpenAI, Gemini)
     LLM_PROVIDER: str = "groq"
@@ -53,14 +54,6 @@ class Settings(BaseSettings):
     LLM_FALLBACK_BASE_URL: Optional[str] = ""
     LLM_FALLBACK_PROVIDER: Optional[str] = ""
     LLM_TEMPERATURE: float = 0.2
-
-    # Chroma Cloud Managed Vector Database (Optional Fallback)
-    CHROMA_HOST: str = "api.trychroma.com"
-    CHROMA_API_KEY: str = "your_chroma_cloud_api_key"
-    CHROMA_TENANT: str = "your_tenant_id"
-    CHROMA_DATABASE: str = "your_database_name"
-    CHROMA_COLLECTION_NAME: str = "anna_university_child_chunks_v1"
-    CHROMA_LOCAL_PATH: str = "./chroma_db"
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

@@ -908,7 +908,7 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
           <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-label text-[11px] font-semibold">
-            Qdrant Docker Vector Store
+            Qdrant Primary Vector Store
           </span>
         </div>
 

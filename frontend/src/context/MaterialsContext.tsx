@@ -50,7 +50,7 @@ export const MaterialsProvider: React.FC<{ children: ReactNode }> = ({ children 
         setInspectedDoc(docs[0]);
       }
     } catch (err: any) {
-      showError('Storage Retrieval Failure', 'Failed to read SQLite catalog or Chroma vectors.', err?.message);
+      showError('Storage Retrieval Failure', 'Failed to read SQLite catalog or Qdrant vectors.', err?.message);
     } finally {
       setIsLoading(false);
     }
@@ -82,7 +82,7 @@ export const MaterialsProvider: React.FC<{ children: ReactNode }> = ({ children 
         setInspectedDoc(documents.find((d) => d.id !== id) || null);
       }
     } catch (err: any) {
-      showError('Document Deletion Error', err?.message || 'Failed to remove vector records from Chroma and SQLite.');
+      showError('Document Deletion Error', err?.message || 'Failed to remove vector records from Qdrant and SQLite.');
     }
   };
 

@@ -75,7 +75,7 @@ async def upload_document(
         else:
             summary = f"Personal Material: {chunk_count} child chunks ({chunk_res.avg_child_tokens} avg tokens) across {parent_count} parent sections."
 
-        # Embed child chunks with Jina and upsert into Chroma Cloud
+        # Embed child chunks with Jina and upsert into Qdrant
         if chunk_res.child_chunks:
             await indexing_service.index_child_chunks(chunk_res.child_chunks)
     except Exception as e:

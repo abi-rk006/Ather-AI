@@ -9,7 +9,7 @@ High-fidelity React + TypeScript frontend converted from the design prototype sp
 - **Framework**: React 19 + TypeScript (Vite 8)
 - **Styling**: Tailwind CSS v4 + PostCSS with Material 3 Tonal Tokens
 - **Icons & Fonts**: Google Material Symbols Outlined, Google Fonts ([Lexend](https://fonts.google.com/specimen/Lexend), [DM Sans](https://fonts.google.com/specimen/DM+Sans), [Be Vietnam Pro](https://fonts.google.com/specimen/Be+Vietnam+Pro)), Lucide React
-- **Target Backend**: FastAPI + LangChain + Chroma Vector Store + SQLite
+- **Target Backend**: FastAPI + LangChain + Qdrant Vector Store + SQLite
 
 ---
 
@@ -23,8 +23,8 @@ High-fidelity React + TypeScript frontend converted from the design prototype sp
 - **Citation Chips & Evidence**: Instant feedback on retrieved document sources with relevance score badges.
 
 ### 2. Multi-Strategy Retrieval Modes (`PromptInput.tsx`)
-- **Hybrid Fusion**: Blends dense Chroma vector embeddings with BM25 keyword inverted indexing.
-- **Chroma Vector Only**: Cosine similarity against 1536-dimensional embeddings.
+- **Hybrid Fusion**: Blends dense Qdrant vector embeddings with BM25 keyword inverted indexing.
+- **Qdrant Vector Only**: Cosine similarity against 1024-dimensional Jina embeddings.
 - **BM25 Keyword**: Exact lexical search across technical specifications.
 - **Parent-Child Hierarchical Reranker**: Fine-grained child chunks (400 chars) for high-similarity retrieval matched with broad parent windows (2,000 chars) for hallucination-free LLM synthesis.
 
@@ -34,7 +34,7 @@ High-fidelity React + TypeScript frontend converted from the design prototype sp
 - Single-click citation copying to clipboard.
 
 ### 4. Knowledge Vault & Materials (`MaterialsList.tsx` & `UploadModal.tsx`)
-- **Live Vector Telemetry Banner**: Active documents count, Chroma vector chunks, SQLite WAL storage size, and p99 latency SLAs.
+- **Live Vector Telemetry Banner**: Active documents count, Qdrant vector chunks, SQLite WAL storage size, and p99 latency SLAs.
 - **Topic Category Filters**: *All, Distributed computing, Big data, Deep learning, Security, UI/UX, Software Testing*.
 - **Drag-and-Drop Ingestion**: Ingest PDFs, Markdown, DOCX, and TXT files with real-time chunking progress.
 - **Persistent Chunk Inspector**: Inspect raw vector records and child-parent relationships.

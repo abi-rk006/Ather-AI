@@ -91,7 +91,7 @@ class QdrantCollectionAdapter:
         where: Optional[Dict[str, Any]] = None,
         include: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        if not query_embeddings or len(query_embeddings[0]) == 0:
+        if not query_embeddings or len(query_embeddings[0]) == 0 or n_results <= 0:
             return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
 
         query_vec = query_embeddings[0]
@@ -165,8 +165,8 @@ class QdrantCollectionAdapter:
 
 class VectorStoreService:
     """
-    Unified Vector Store Service supporting Qdrant (Docker / Cloud) and Chroma.
-    Configured via settings.VECTOR_STORE_PROVIDER.
+    Primary Qdrant Vector Store Service supporting Qdrant Cloud, Qdrant Docker,
+    and embedded local Qdrant storage fallback.
     """
 
     def __init__(self):
@@ -177,35 +177,16 @@ class VectorStoreService:
         self._initialize_client()
 
     def _initialize_client(self):
-        provider = getattr(settings, "VECTOR_STORE_PROVIDER", "qdrant").lower()
-        if provider == "qdrant":
-            try:
-                self._initialize_qdrant()
-                return
-            except Exception as e:
-                logger.error(f"Failed to initialize Qdrant client: {e}. Falling back to Chroma...", exc_info=True)
+        self._initialize_qdrant()
 
-        self._initialize_chroma()
-
-    def _initialize_qdrant(self):
-        from qdrant_client import QdrantClient
+    def _ensure_collection(self, client, collection_name: str, vector_size: int, is_remote: bool) -> None:
         from qdrant_client.http import models
 
-        # Priority: explicit cluster endpoint (Qdrant Cloud) -> local docker QDRANT_URL
-        url = settings.QDRANT_CLUSTER_ENDPOINT or settings.QDRANT_URL or "http://localhost:6333"
-        api_key = settings.QDRANT_API_KEY or None
-
-        logger.info(f"Connecting to Qdrant vector database at {url}...")
-        self._client = QdrantClient(url=url, api_key=api_key, timeout=10)
-
-        collection_name = settings.QDRANT_COLLECTION_NAME
-        vector_size = settings.JINA_EMBEDDING_DIMENSIONS
-
-        if not self._client.collection_exists(collection_name):
+        if not client.collection_exists(collection_name):
             logger.info(
                 f"Creating Qdrant collection '{collection_name}' (vector size={vector_size}, metric=Cosine)..."
             )
-            self._client.create_collection(
+            client.create_collection(
                 collection_name=collection_name,
                 vectors_config=models.VectorParams(
                     size=vector_size,
@@ -213,58 +194,58 @@ class VectorStoreService:
                 ),
             )
 
+        if is_remote:
+            for field_name in ("document_id", "subject_id", "source_type"):
+                try:
+                    client.create_payload_index(
+                        collection_name=collection_name,
+                        field_name=field_name,
+                        field_schema=models.PayloadSchemaType.KEYWORD,
+                    )
+                except Exception:
+                    pass
+
+    def _initialize_qdrant(self):
+        from qdrant_client import QdrantClient
+
+        collection_name = settings.QDRANT_COLLECTION_NAME
+        vector_size = settings.JINA_EMBEDDING_DIMENSIONS
+
+        # Priority 1: Explicit Qdrant Cloud Cluster or Qdrant Docker Server URL
+        url = settings.QDRANT_CLUSTER_ENDPOINT or settings.QDRANT_URL or "http://localhost:6333"
+        api_key = settings.QDRANT_API_KEY or None
+
+        try:
+            logger.info(f"Connecting to Qdrant vector database at {url}...")
+            remote_client = QdrantClient(url=url, api_key=api_key, timeout=10)
+            self._ensure_collection(remote_client, collection_name, vector_size, is_remote=True)
+            self._client = remote_client
+            self._is_cloud = bool(settings.QDRANT_CLUSTER_ENDPOINT)
+        except Exception as e:
+            local_path = getattr(settings, "QDRANT_LOCAL_PATH", "./qdrant_storage") or "./qdrant_storage"
+            logger.warning(
+                f"Qdrant server at {url} unreachable ({e}). Initializing embedded local Qdrant at '{local_path}'..."
+            )
+            try:
+                os.makedirs(local_path, exist_ok=True)
+                local_client = QdrantClient(path=local_path)
+                self._ensure_collection(local_client, collection_name, vector_size, is_remote=False)
+                self._client = local_client
+                self._is_cloud = False
+            except Exception as local_err:
+                logger.warning(
+                    f"Embedded disk Qdrant at '{local_path}' unavailable ({local_err}). Using in-memory Qdrant."
+                )
+                mem_client = QdrantClient(":memory:")
+                self._ensure_collection(mem_client, collection_name, vector_size, is_remote=False)
+                self._client = mem_client
+                self._is_cloud = False
+
         self._collection = QdrantCollectionAdapter(self._client, collection_name)
-        self._is_cloud = bool(settings.QDRANT_CLUSTER_ENDPOINT)
         self._provider = "qdrant"
         logger.info(
             f"Qdrant collection '{collection_name}' active. Total indexed vectors: {self._collection.count()}"
         )
-
-    def _initialize_chroma(self):
-        import chromadb
-        api_key = settings.CHROMA_API_KEY or os.getenv("CHROMA_API_KEY", "")
-        tenant = settings.CHROMA_TENANT or os.getenv("CHROMA_TENANT", "")
-        database = settings.CHROMA_DATABASE or os.getenv("CHROMA_DATABASE", "")
-        placeholder_indicators = ["your_chroma_cloud_api_key", "your_tenant_id", "your_database_name", ""]
-
-        is_cloud_config = bool(
-            api_key and tenant and database and api_key not in placeholder_indicators and tenant not in placeholder_indicators
-        )
-
-        try:
-            if is_cloud_config:
-                logger.info(f"Connecting to Chroma Cloud managed vector database (host: {settings.CHROMA_HOST}, tenant: {settings.CHROMA_TENANT})...")
-                self._client = chromadb.CloudClient(
-                    tenant=settings.CHROMA_TENANT,
-                    database=settings.CHROMA_DATABASE,
-                    api_key=settings.CHROMA_API_KEY,
-                    cloud_host=getattr(settings, "CHROMA_HOST", "api.trychroma.com") or "api.trychroma.com",
-                )
-                self._is_cloud = True
-            else:
-                logger.info("Chroma Cloud credentials not set. Falling back to local Chroma PersistentClient (./chroma_db).")
-                os.makedirs(settings.CHROMA_LOCAL_PATH, exist_ok=True)
-                self._client = chromadb.PersistentClient(path=settings.CHROMA_LOCAL_PATH)
-                self._is_cloud = False
-
-            self._collection = self._client.get_or_create_collection(
-                name=settings.CHROMA_COLLECTION_NAME,
-                metadata={"hnsw:space": "cosine"},
-            )
-            self._provider = "chroma"
-            logger.info(
-                f"Chroma collection '{settings.CHROMA_COLLECTION_NAME}' active. Total indexed vectors: {self._collection.count()}"
-            )
-        except Exception as e:
-            logger.error(f"Failed to initialize Chroma: {e}. Using local persistent fallback.", exc_info=True)
-            os.makedirs(settings.CHROMA_LOCAL_PATH, exist_ok=True)
-            self._client = chromadb.PersistentClient(path=settings.CHROMA_LOCAL_PATH)
-            self._collection = self._client.get_or_create_collection(
-                name=settings.CHROMA_COLLECTION_NAME,
-                metadata={"hnsw:space": "cosine"},
-            )
-            self._provider = "chroma"
-            self._is_cloud = False
 
     @property
     def client(self):

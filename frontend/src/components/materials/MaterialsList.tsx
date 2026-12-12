@@ -91,7 +91,7 @@ export const MaterialsList: React.FC = () => {
               </h1>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label text-xs">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Indexed in Chroma Cloud (1024-dim Jina)
+                Indexed in Qdrant (1024-dim Jina)
               </span>
             </div>
           </div>
@@ -395,7 +395,7 @@ export const MaterialsList: React.FC = () => {
                     Vector &amp; Chunk Inspector
                   </h3>
                   <p className="font-label text-[11px] text-outline">
-                    Parent-Child Chroma Embeddings
+                    Parent-Child Qdrant Embeddings
                   </p>
                 </div>
               </div>

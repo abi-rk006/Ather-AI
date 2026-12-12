@@ -329,7 +329,7 @@ export const UploadModal: React.FC = () => {
                   ? 'Parent-Child Structure-Aware Chunker (Predefined Source)'
                   : 'Recursive Character Chunker (Personal Document)'}
               </span>
-              <span className="text-[10px] font-mono text-outline">Jina 1024d + Chroma</span>
+              <span className="text-[10px] font-mono text-outline">Jina 1024d + Qdrant</span>
             </div>
             <p className="text-[11px] text-on-surface-variant font-body">
               {isAdmin && sourceType === 'primary_textbook'

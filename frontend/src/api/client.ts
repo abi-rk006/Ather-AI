@@ -43,7 +43,7 @@ class ApiClient {
     return headers;
   }
 
-  // Dedicated Retrieval Mode Search Endpoint (Hybrid BM25 + Chroma Cloud + RRF)
+  // Dedicated Retrieval Mode Search Endpoint (Hybrid BM25 + Qdrant + RRF)
   async searchRetrieval(request: RetrievalSearchRequest): Promise<RetrievalSearchResponse> {
     try {
       const res = await fetch(`${API_BASE_URL}/retrieval/search`, {

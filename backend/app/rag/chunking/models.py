@@ -34,7 +34,7 @@ class ChildChunk(BaseModel):
     """
     Child chunk created by recursive splitting within parent boundaries.
     Target size: 300 - 500 tokens with 50 - 75 token overlap.
-    Embedded and indexed in Chroma vector DB & BM25 index for retrieval.
+    Embedded and indexed in Qdrant vector DB & BM25 index for retrieval.
     """
     chunk_id: str
     parent_id: Optional[str] = None  # None for raw student uploads without parent hierarchy

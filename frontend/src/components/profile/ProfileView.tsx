@@ -21,7 +21,7 @@ export const ProfileView: React.FC = () => {
           Account Profile &amp; Knowledge Quota
         </h1>
         <p className="font-body text-xs sm:text-sm text-on-surface-variant mt-1">
-          Review your enterprise identity, active Chroma vectors, and uploaded materials.
+          Review your enterprise identity, active Qdrant vectors, and uploaded materials.
         </p>
       </div>
 
@@ -143,7 +143,7 @@ export const ProfileView: React.FC = () => {
                 </div>
               </div>
               <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-mono font-bold flex-shrink-0">
-                Chroma Indexed
+                Qdrant Indexed
               </span>
             </div>
           ))}
