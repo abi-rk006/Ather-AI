@@ -256,6 +256,69 @@ class ApiClient {
   }
 
   // Authentication API
+  async studentRegister(
+    displayName: string,
+    email: string,
+    password: string
+  ): Promise<{ token: string; user: any; role: string }> {
+    const res = await fetch(`${API_BASE_URL}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ display_name: displayName, email, password }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Registration failed' }));
+      throw new Error(err.detail || 'Could not create account.');
+    }
+
+    const data = await res.json();
+    if (data.token) {
+      localStorage.setItem('auth_token', data.token);
+      localStorage.setItem('user_role', data.role || 'student');
+      localStorage.setItem(
+        'auth_user',
+        JSON.stringify({
+          uid: data.user?.user_id,
+          email: data.user?.email || email,
+          displayName: data.user?.display_name || displayName,
+        })
+      );
+    }
+    return data;
+  }
+
+  async studentLogin(
+    email: string,
+    password: string
+  ): Promise<{ token: string; user: any; role: string }> {
+    const res = await fetch(`${API_BASE_URL}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Invalid email or password' }));
+      throw new Error(err.detail || 'Invalid email or password.');
+    }
+
+    const data = await res.json();
+    if (data.token) {
+      localStorage.setItem('auth_token', data.token);
+      localStorage.setItem('user_role', data.role || 'student');
+      localStorage.setItem(
+        'auth_user',
+        JSON.stringify({
+          uid: data.user?.user_id,
+          email: data.user?.email || email,
+          displayName: data.user?.display_name || email.split('@')[0],
+        })
+      );
+    }
+    return data;
+  }
+
   async adminLogin(email: string, passcode: string): Promise<{ token: string; user: any; role: string }> {
     const res = await fetch(`${API_BASE_URL}/auth/admin-login`, {
       method: 'POST',

@@ -230,3 +230,62 @@ def test_client_pdf_upload_rate_limit_and_small_book_size():
         # Cleanup
         client.delete(f"/api/documents/{doc2_id}", headers=rate_limit_headers)
         client.delete(f"/api/documents/{doc3_id}", headers=rate_limit_headers)
+
+
+def test_student_login_requires_signup_and_valid_password():
+    import uuid
+
+    unique_email = f"student_{uuid.uuid4().hex[:8]}@annauniv.edu"
+
+    # 1. Unregistered random user login MUST fail with 401
+    unreg_res = client.post(
+        "/api/auth/login",
+        json={"email": unique_email, "password": "random_password_123"},
+    )
+    assert unreg_res.status_code == 401
+    assert "sign up" in unreg_res.json()["detail"].lower()
+
+    # 2. Register via /api/auth/register succeeds
+    reg_res = client.post(
+        "/api/auth/register",
+        json={
+            "display_name": "Priya Nair",
+            "email": unique_email,
+            "password": "secure_password_99",
+        },
+    )
+    assert reg_res.status_code == 201
+    reg_data = reg_res.json()
+    assert reg_data["token"].startswith("usr_")
+    assert reg_data["user"]["email"] == unique_email
+
+    # 3. Duplicate email registration MUST fail with 409
+    dup_res = client.post(
+        "/api/auth/register",
+        json={
+            "display_name": "Priya Nair",
+            "email": unique_email,
+            "password": "secure_password_99",
+        },
+    )
+    assert dup_res.status_code == 409
+
+    # 4. Login with wrong password MUST fail with 401
+    bad_pw_res = client.post(
+        "/api/auth/login",
+        json={"email": unique_email, "password": "wrong_password"},
+    )
+    assert bad_pw_res.status_code == 401
+
+    # 5. Login with registered credentials succeeds and /api/auth/me resolves the profile
+    ok_res = client.post(
+        "/api/auth/login",
+        json={"email": unique_email, "password": "secure_password_99"},
+    )
+    assert ok_res.status_code == 200
+    token = ok_res.json()["token"]
+
+    me_res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me_res.status_code == 200
+    assert me_res.json()["email"] == unique_email
+    assert me_res.json()["display_name"] == "Priya Nair"

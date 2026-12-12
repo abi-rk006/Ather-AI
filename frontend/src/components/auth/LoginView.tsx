@@ -1,37 +1,46 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { signInWithGoogle } from '../../api/firebase';
+import { signInWithGoogle, signInWithEmail } from '../../api/firebase';
 import { apiClient } from '../../api/client';
 
 export const LoginView: React.FC = () => {
   const { setCurrentView, setUser } = useApp();
   const [loginTab, setLoginTab] = useState<'student' | 'admin'>('student');
 
-  // Student state
-  const [studentEmail, setStudentEmail] = useState('alex.mercer@annauniv.edu');
-  const [studentPassword, setStudentPassword] = useState('••••••••••••');
+  // Student state (empty by default so unregistered users cannot accidentally auto-login)
+  const [studentEmail, setStudentEmail] = useState('');
+  const [studentPassword, setStudentPassword] = useState('');
   const [showStudentPassword, setShowStudentPassword] = useState(false);
+  const [isStudentLoading, setIsStudentLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
   // Admin state
   const [adminEmail, setAdminEmail] = useState('admin@annauniv.edu');
-  const [adminPasscode, setAdminPasscode] = useState('admin123');
+  const [adminPasscode, setAdminPasscode] = useState('');
   const [showAdminPasscode, setShowAdminPasscode] = useState(false);
   const [isAdminLoading, setIsAdminLoading] = useState(false);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleStudentSubmit = (e: React.FormEvent) => {
+  const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    localStorage.setItem('auth_token', `student_${Date.now()}`);
-    localStorage.setItem('user_role', 'student');
-    setUser((prev) => ({
-      ...prev,
-      name: studentEmail.split('@')[0],
-      email: studentEmail || prev.email,
-      role: 'student',
-    }));
-    setCurrentView('chat');
+    try {
+      setIsStudentLoading(true);
+      setErrorMessage(null);
+      const authResult = await signInWithEmail(studentEmail, studentPassword);
+      setUser((prev) => ({
+        ...prev,
+        name: authResult.displayName || studentEmail.split('@')[0],
+        email: authResult.email || studentEmail,
+        role: 'student',
+      }));
+      setCurrentView('chat');
+    } catch (err: any) {
+      console.error('Student Login Error:', err);
+      setErrorMessage(err?.message || 'Account not found or incorrect password. Please sign up first.');
+    } finally {
+      setIsStudentLoading(false);
+    }
   };
 
   const handleGoogleSignIn = async () => {
@@ -278,6 +287,7 @@ export const LoginView: React.FC = () => {
                     type="email"
                     value={studentEmail}
                     onChange={(e) => setStudentEmail(e.target.value)}
+                    placeholder="student@annauniv.edu"
                     required
                     className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-surface-container-low text-on-surface font-body text-xs outline-none focus:ring-2 focus:ring-primary/20 border border-outline-variant/30"
                   />
@@ -299,6 +309,7 @@ export const LoginView: React.FC = () => {
                     type={showStudentPassword ? 'text' : 'password'}
                     value={studentPassword}
                     onChange={(e) => setStudentPassword(e.target.value)}
+                    placeholder="Enter your password"
                     required
                     className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-surface-container-low text-on-surface font-body text-xs outline-none focus:ring-2 focus:ring-primary/20 border border-outline-variant/30"
                   />
@@ -316,10 +327,14 @@ export const LoginView: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-xl bg-primary text-on-primary font-label text-xs font-semibold shadow-md hover:bg-primary-container transition-all flex items-center justify-center gap-1.5 active:scale-[0.99] mt-1"
+                disabled={isStudentLoading}
+                className="w-full py-3 rounded-xl bg-primary text-on-primary font-label text-xs font-semibold shadow-md hover:bg-primary-container transition-all flex items-center justify-center gap-1.5 active:scale-[0.99] mt-1 disabled:opacity-60"
               >
-                <span>Log in to Student Workspace</span>
-                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+                {isStudentLoading ? (
+                  <div className="w-4 h-4 border-2 border-on-primary border-t-transparent rounded-full animate-spin" />
+                ) : null}
+                <span>{isStudentLoading ? 'Verifying Credentials...' : 'Log in to Student Workspace'}</span>
+                {!isStudentLoading && <span className="material-symbols-outlined text-[16px]">arrow_forward</span>}
               </button>
 
               {/* Switch to Sign Up */}

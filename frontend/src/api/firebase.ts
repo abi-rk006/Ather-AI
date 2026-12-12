@@ -3,11 +3,15 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  updateProfile,
   signOut,
   onAuthStateChanged,
   type Auth,
   type User,
 } from 'firebase/auth';
+import { apiClient } from './client';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyBrx5Xkh7bKJVCu_ITmhR8xDMx8KxtOI3s',
@@ -101,6 +105,130 @@ export const signInWithGoogle = async (): Promise<AuthResult> => {
 };
 
 /**
+ * Register a new student account via Firebase Email/Password Auth,
+ * falling back to backend `/api/auth/register` if Email/Password provider is not enabled in Firebase Console.
+ */
+export const signUpWithEmail = async (
+  displayName: string,
+  email: string,
+  password: string
+): Promise<AuthResult> => {
+  const cleanName = displayName.trim();
+  const cleanEmail = email.trim().toLowerCase();
+
+  if (cleanName.length < 2) {
+    throw new Error('Please enter your full name (at least 2 characters).');
+  }
+  if (!cleanEmail) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (!password || password.length < 6) {
+    throw new Error('Password must be at least 6 characters long.');
+  }
+
+  if (isFirebaseConfigured() && auth) {
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+      const idToken = await cred.user.getIdToken();
+      const result: AuthResult = {
+        uid: cred.user.uid,
+        email: cred.user.email || cleanEmail,
+        displayName: cleanName,
+        photoURL: cred.user.photoURL,
+        idToken,
+      };
+      localStorage.setItem('auth_token', idToken);
+      localStorage.setItem('user_role', 'student');
+      localStorage.setItem('auth_user', JSON.stringify(result));
+      return result;
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        throw new Error('An account with this email already exists. Please log in instead.');
+      }
+      if (code === 'auth/invalid-email') {
+        throw new Error('Please enter a valid email address.');
+      }
+      if (code === 'auth/weak-password') {
+        throw new Error('Password is too weak. Please use at least 6 characters.');
+      }
+      if (code !== 'auth/operation-not-allowed' && code !== 'auth/network-request-failed') {
+        throw new Error(err?.message || 'Sign up failed.');
+      }
+    }
+  }
+
+  // Backend-verified registration (Firestore auth_accounts + PBKDF2 password hashing)
+  const data = await apiClient.studentRegister(cleanName, cleanEmail, password);
+  return {
+    uid: data.user?.user_id || '',
+    email: data.user?.email || cleanEmail,
+    displayName: data.user?.display_name || cleanName,
+    photoURL: null,
+    idToken: data.token,
+  };
+};
+
+/**
+ * Authenticate an existing student account via Firebase Email/Password Auth,
+ * falling back to backend `/api/auth/login` if Email/Password provider is not enabled in Firebase Console.
+ * Never permits unauthenticated or unregistered logins.
+ */
+export const signInWithEmail = async (email: string, password: string): Promise<AuthResult> => {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    throw new Error('Please enter both your email and password.');
+  }
+
+  if (isFirebaseConfigured() && auth) {
+    try {
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      const idToken = await cred.user.getIdToken();
+      const result: AuthResult = {
+        uid: cred.user.uid,
+        email: cred.user.email || cleanEmail,
+        displayName: cred.user.displayName || cleanEmail.split('@')[0],
+        photoURL: cred.user.photoURL,
+        idToken,
+      };
+      localStorage.setItem('auth_token', idToken);
+      localStorage.setItem('user_role', 'student');
+      localStorage.setItem('auth_user', JSON.stringify(result));
+      return result;
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/wrong-password'
+      ) {
+        throw new Error('Account not found or incorrect password. Please sign up first if you do not have an account.');
+      }
+      if (code === 'auth/invalid-email') {
+        throw new Error('Please enter a valid email address.');
+      }
+      if (code === 'auth/too-many-requests') {
+        throw new Error('Too many failed login attempts. Please try again later.');
+      }
+      if (code !== 'auth/operation-not-allowed' && code !== 'auth/network-request-failed') {
+        throw new Error(err?.message || 'Sign in failed.');
+      }
+    }
+  }
+
+  // Backend-verified login (Firestore auth_accounts + PBKDF2 password verification)
+  const data = await apiClient.studentLogin(cleanEmail, password);
+  return {
+    uid: data.user?.user_id || '',
+    email: data.user?.email || cleanEmail,
+    displayName: data.user?.display_name || cleanEmail.split('@')[0],
+    photoURL: null,
+    idToken: data.token,
+  };
+};
+
+/**
  * Sign out user and clear stored tokens.
  */
 export const logoutUser = async (): Promise<void> => {
@@ -113,6 +241,7 @@ export const logoutUser = async (): Promise<void> => {
   }
   localStorage.removeItem('auth_token');
   localStorage.removeItem('auth_user');
+  localStorage.removeItem('user_role');
 };
 
 /**

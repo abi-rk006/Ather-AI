@@ -1,25 +1,37 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { signInWithGoogle } from '../../api/firebase';
+import { signInWithGoogle, signUpWithEmail } from '../../api/firebase';
 
 export const SignUpView: React.FC = () => {
   const { setCurrentView, setUser } = useApp();
-  const [fullName, setFullName] = useState('Alex Mercer');
-  const [email, setEmail] = useState('alex.mercer@enterprise.internal');
-  const [password, setPassword] = useState('••••••••••••');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setUser((prev) => ({
-      ...prev,
-      name: fullName || prev.name,
-      email: email || prev.email,
-    }));
-    // Flow: Sign Up -> Workspace Setup
-    setCurrentView('setup');
+    try {
+      setIsSubmitting(true);
+      setErrorMessage(null);
+      const authResult = await signUpWithEmail(fullName, email, password);
+      setUser((prev) => ({
+        ...prev,
+        name: authResult.displayName || fullName,
+        email: authResult.email || email,
+        role: 'student',
+      }));
+      // Flow: Sign Up -> Workspace Setup
+      setCurrentView('setup');
+    } catch (err: any) {
+      console.error('Student Sign-Up Error:', err);
+      setErrorMessage(err?.message || 'Could not create account. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleGoogleSignUp = async () => {
@@ -190,10 +202,14 @@ export const SignUpView: React.FC = () => {
           {/* Submit */}
           <button
             type="submit"
-            className="w-full py-3 rounded-xl bg-primary text-on-primary font-label text-xs font-semibold shadow-md hover:bg-primary-container transition-all flex items-center justify-center gap-1.5 active:scale-[0.99] mt-1"
+            disabled={isSubmitting}
+            className="w-full py-3 rounded-xl bg-primary text-on-primary font-label text-xs font-semibold shadow-md hover:bg-primary-container transition-all flex items-center justify-center gap-1.5 active:scale-[0.99] mt-1 disabled:opacity-60"
           >
-            <span>Sign Up to Workspace Setup</span>
-            <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+            {isSubmitting ? (
+              <div className="w-4 h-4 border-2 border-on-primary border-t-transparent rounded-full animate-spin" />
+            ) : null}
+            <span>{isSubmitting ? 'Creating Account...' : 'Sign Up to Workspace Setup'}</span>
+            {!isSubmitting && <span className="material-symbols-outlined text-[16px]">arrow_forward</span>}
           </button>
 
           {/* Switch to Login */}

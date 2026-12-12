@@ -1,3 +1,8 @@
+import base64
+import hashlib
+import hmac
+import json
+import os
 from typing import Optional, Dict, Any
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -6,6 +11,42 @@ from ..config import settings
 
 logger = logging.getLogger("anna_rag.auth")
 security = HTTPBearer(auto_error=False)
+
+_AUTH_SECRET = (
+    os.getenv("AUTH_SECRET_KEY")
+    or f"aether-ai-{settings.FIREBASE_PROJECT_ID or 'anna-rag'}-session-key"
+).encode("utf-8")
+
+
+def create_signed_user_token(uid: str, email: str, display_name: str, role: str = "student") -> str:
+    """Issues an HMAC-SHA256 signed session token for verified user accounts."""
+    payload = {
+        "uid": uid,
+        "email": email,
+        "name": display_name,
+        "role": role,
+    }
+    raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+    sig = hmac.new(_AUTH_SECRET, raw.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    return f"usr_{raw}.{sig}"
+
+
+def verify_signed_user_token(token: str) -> Optional[Dict[str, Any]]:
+    """Verifies a `usr_<payload>.<sig>` token and returns its claims if authentic."""
+    if not token or not token.startswith("usr_") or "." not in token:
+        return None
+    try:
+        body, sig = token[4:].split(".", 1)
+        expected_sig = hmac.new(_AUTH_SECRET, body.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        padded = body + "=" * (-len(body) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if isinstance(data, dict) and data.get("uid"):
+            return data
+    except Exception:
+        return None
+    return None
 
 try:
     from firebase_admin import auth as firebase_auth
@@ -68,6 +109,18 @@ async def get_current_user(
         )
 
     token = credentials.credentials
+
+    # Check for signed registered-user session token
+    signed_claims = verify_signed_user_token(token)
+    if signed_claims:
+        role = signed_claims.get("role", "student")
+        return AuthenticatedUser(
+            uid=signed_claims["uid"],
+            email=signed_claims.get("email", ""),
+            display_name=signed_claims.get("name"),
+            claims=signed_claims,
+            role=role,
+        )
 
     # Check for Admin session token
     if token.startswith("admin_") or token == "admin_session_auth_token":

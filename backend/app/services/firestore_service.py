@@ -1,6 +1,10 @@
+import hashlib
+import json
 import logging
+import os
 from typing import Optional, List, Dict, Any
 from datetime import datetime
+from ..config import settings
 from ..core.firebase import get_firestore_client
 from ..models.user import UserProfile
 from ..models.subject import Subject
@@ -13,8 +17,10 @@ logger = logging.getLogger("anna_rag.firestore")
 
 class FirestoreService:
     def __init__(self):
-        # In-memory store fallback for offline / development testing
+        # In-memory & local file store fallback for offline / development testing
         self._mem_users: Dict[str, Dict[str, Any]] = {}
+        self._auth_store_path = os.path.join(settings.STORAGE_DIR, "auth_accounts.json")
+        self._mem_auth_accounts: Dict[str, Dict[str, Any]] = self._load_local_auth_accounts()
         self._mem_subjects: Dict[str, Dict[str, Any]] = {
             "cs8591": {
                 "subject_id": "cs8591",
@@ -305,6 +311,59 @@ class FirestoreService:
                 logger.warning(f"Firestore update_preferences error ({e}).")
         self._mem_preferences[user_id] = data
         return prefs
+
+    # 6. Registered User Accounts (Sign-Up & Password Verification)
+    def _load_local_auth_accounts(self) -> Dict[str, Dict[str, Any]]:
+        try:
+            if os.path.exists(self._auth_store_path):
+                with open(self._auth_store_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        return data
+        except Exception as e:
+            logger.warning(f"Could not read local auth accounts file: {e}")
+        return {}
+
+    def _persist_local_auth_accounts(self) -> None:
+        try:
+            os.makedirs(os.path.dirname(self._auth_store_path), exist_ok=True)
+            with open(self._auth_store_path, "w", encoding="utf-8") as f:
+                json.dump(self._mem_auth_accounts, f, indent=2)
+        except Exception as e:
+            logger.warning(f"Could not persist local auth accounts file: {e}")
+
+    @staticmethod
+    def _email_doc_key(email: str) -> str:
+        return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:32]
+
+    async def get_auth_account(self, email: str) -> Optional[Dict[str, Any]]:
+        norm_email = email.strip().lower()
+        doc_key = self._email_doc_key(norm_email)
+        db = get_firestore_client()
+        if db:
+            try:
+                doc = db.collection("auth_accounts").document(doc_key).get()
+                if doc.exists:
+                    data = doc.to_dict()
+                    if data:
+                        self._mem_auth_accounts[norm_email] = data
+                        return data
+            except Exception as e:
+                logger.warning(f"Firestore get_auth_account error ({e}), reading local store.")
+        return self._mem_auth_accounts.get(norm_email)
+
+    async def save_auth_account(self, email: str, account_data: Dict[str, Any]) -> Dict[str, Any]:
+        norm_email = email.strip().lower()
+        doc_key = self._email_doc_key(norm_email)
+        db = get_firestore_client()
+        if db:
+            try:
+                db.collection("auth_accounts").document(doc_key).set(account_data)
+            except Exception as e:
+                logger.warning(f"Firestore save_auth_account error ({e}), saving locally.")
+        self._mem_auth_accounts[norm_email] = account_data
+        self._persist_local_auth_accounts()
+        return account_data
 
 
 firestore_service = FirestoreService()
