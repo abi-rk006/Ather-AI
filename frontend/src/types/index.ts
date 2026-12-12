@@ -109,6 +109,8 @@ export interface AppSettings {
   maxTokens: number;
   defaultAnsweringMode: AnsweringMode;
   defaultSearchScope: SearchScope;
+  smallBookMaxSizeMb: number;
+  maxClientPdfUploads: number;
   retrieval: RetrievalSettings;
   storage: {
     sqliteStatus: 'connected' | 'error';

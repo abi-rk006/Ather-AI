@@ -1,13 +1,17 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useMaterials } from '../../context/MaterialsContext';
+import { useSettings } from '../../context/SettingsContext';
+import { apiClient } from '../../api/client';
 import type { MaterialDocument } from '../../types';
 
 export const UploadModal: React.FC = () => {
   const { isUploadModalOpen, setIsUploadModalOpen, user, subjects, currentSubject } = useApp();
-  const { uploadDocument } = useMaterials();
+  const { uploadDocument, clientPdfCount, maxClientPdfUploads } = useMaterials();
+  const { settings, updateSettings } = useSettings();
 
   const isAdmin = user.role === 'admin';
+  const smallBookMaxSizeMb = settings.smallBookMaxSizeMb ?? 5;
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [category, setCategory] = useState<MaterialDocument['category']>('distributed');
@@ -19,13 +23,43 @@ export const UploadModal: React.FC = () => {
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [dragOver, setDragOver] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isUploadModalOpen) return null;
 
+  const isPdfFile = (file: File | null) =>
+    Boolean(file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')));
+
+  const isClientPdfLimitReached = !isAdmin && clientPdfCount >= maxClientPdfUploads;
+
+  const getValidationError = (file: File | null): string | null => {
+    if (!file) return null;
+    if (!isAdmin && isPdfFile(file) && clientPdfCount >= maxClientPdfUploads) {
+      return `Rate limit reached: Clients can only upload ${maxClientPdfUploads} PDF files for embedding (${clientPdfCount}/${maxClientPdfUploads} used). Delete an existing personal PDF to upload a new one.`;
+    }
+    if (!isAdmin && file.size > smallBookMaxSizeMb * 1024 * 1024) {
+      const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
+      return `File size (${fileSizeMb} MB) exceeds the configured Small Book size limit of ${smallBookMaxSizeMb} MB.`;
+    }
+    return null;
+  };
+
+  const validationError = getValidationError(selectedFile);
+
+  const handleSmallBookSizeChange = (rawVal: string) => {
+    const parsed = parseFloat(rawVal);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(0.5, Math.min(50, parsed));
+    const nextSettings = { ...settings, smallBookMaxSizeMb: clamped };
+    updateSettings({ smallBookMaxSizeMb: clamped });
+    apiClient.saveSettings(nextSettings);
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragOver(false);
+    setUploadError(null);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const f = e.dataTransfer.files[0];
       setSelectedFile(f);
@@ -36,6 +70,7 @@ export const UploadModal: React.FC = () => {
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setUploadError(null);
     if (e.target.files && e.target.files[0]) {
       const f = e.target.files[0];
       setSelectedFile(f);
@@ -46,7 +81,8 @@ export const UploadModal: React.FC = () => {
   };
 
   const handleUpload = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || validationError) return;
+    setUploadError(null);
     setIsUploading(true);
     setProgress(20);
 
@@ -67,7 +103,8 @@ export const UploadModal: React.FC = () => {
         category,
         subjectId,
         effectiveSourceType,
-        effectiveSourceType === 'primary_textbook' ? bookTitle : undefined
+        effectiveSourceType === 'primary_textbook' ? bookTitle : undefined,
+        smallBookMaxSizeMb
       );
       setProgress(100);
       setTimeout(() => {
@@ -77,9 +114,10 @@ export const UploadModal: React.FC = () => {
         setBookTitle('');
         setProgress(0);
       }, 500);
-    } catch {
+    } catch (err: any) {
       setIsUploading(false);
       setProgress(0);
+      setUploadError(err?.message || 'Upload failed.');
     } finally {
       clearInterval(interval);
     }
@@ -175,13 +213,44 @@ export const UploadModal: React.FC = () => {
               </div>
             </div>
           ) : (
-            /* Student info notice */
-            <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs flex items-center justify-between text-on-surface-variant">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-[18px]">lock</span>
-                <span>Personal Document: Visible and searchable <strong>only by you</strong>.</span>
+            /* Student info notice + PDF rate limit & Small Book Size control */
+            <div className="flex flex-col gap-2">
+              <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs flex items-center justify-between gap-2 text-on-surface-variant flex-wrap">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-primary text-[18px]">lock</span>
+                  <span>Personal Document: Visible and searchable <strong>only by you</strong>.</span>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                    isClientPdfLimitReached
+                      ? 'bg-red-100 text-red-700 border border-red-200'
+                      : 'bg-emerald-100 text-emerald-700 border border-emerald-200'
+                  }`}
+                >
+                  PDF Quota: {clientPdfCount} / {maxClientPdfUploads} Used
+                </span>
               </div>
-              <span className="text-[10px] font-mono text-outline">Private Vault</span>
+
+              <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex flex-col">
+                  <span className="font-label font-semibold text-on-surface">Small Book Size Limit (MB)</span>
+                  <span className="text-[11px] text-outline">
+                    Manually set the max file size allowed per small book upload
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={50}
+                    step={0.5}
+                    value={smallBookMaxSizeMb}
+                    onChange={(e) => handleSmallBookSizeChange(e.target.value)}
+                    className="w-20 px-2.5 py-1 rounded-lg bg-surface-container-lowest text-on-surface font-mono text-xs outline-none border border-outline-variant/40 focus:ring-2 focus:ring-primary/30"
+                  />
+                  <span className="text-[11px] font-mono text-outline">MB</span>
+                </div>
+              </div>
             </div>
           )}
 
@@ -338,6 +407,14 @@ export const UploadModal: React.FC = () => {
             </p>
           </div>
 
+          {/* Validation / Rate Limit Error Banner */}
+          {(validationError || uploadError) && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
+              <span className="material-symbols-outlined text-[18px] flex-shrink-0 mt-0.5">error</span>
+              <span className="font-medium leading-relaxed">{validationError || uploadError}</span>
+            </div>
+          )}
+
           {/* Progress Bar */}
           {isUploading && (
             <div className="flex flex-col gap-1 mt-1">
@@ -365,9 +442,9 @@ export const UploadModal: React.FC = () => {
           </button>
           <button
             onClick={handleUpload}
-            disabled={!selectedFile || isUploading}
+            disabled={!selectedFile || isUploading || Boolean(validationError)}
             className={`px-space-md py-2 rounded-xl font-label text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 ${
-              !selectedFile || isUploading
+              !selectedFile || isUploading || Boolean(validationError)
                 ? 'bg-surface-container-high text-outline cursor-not-allowed'
                 : isAdmin && sourceType === 'primary_textbook'
                 ? 'bg-purple-600 text-white hover:bg-purple-700'

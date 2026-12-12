@@ -150,3 +150,83 @@ def test_admin_can_add_subject():
     subject_names = [s["name"] for s in res_list.json()]
     assert "UI/UX Design" in subject_names
     assert "Big Data Analytics (BDA)" in subject_names
+
+
+def test_client_pdf_upload_rate_limit_and_small_book_size():
+    from unittest.mock import AsyncMock, patch
+
+    rate_limit_headers = {"Authorization": "Bearer client_rate_limit_token"}
+    sample_pdf = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+
+    with patch("app.routers.documents.indexing_service.index_child_chunks", new_callable=AsyncMock, return_value=1):
+        # 1. Verify /api/documents/limits initial state
+        lim_res = client.get("/api/documents/limits", headers=rate_limit_headers)
+        assert lim_res.status_code == 200
+        assert lim_res.json()["maxClientPdfUploads"] == 2
+
+        # 2. First PDF succeeds
+        res1 = client.post(
+            "/api/documents",
+            headers=rate_limit_headers,
+            files={"file": ("small_book_1.pdf", sample_pdf, "application/pdf")},
+            data={"category": "distributed", "source_type": "student_document"},
+        )
+        assert res1.status_code == 201
+        doc1_id = res1.json()["document_id"]
+
+        # 3. Second PDF succeeds
+        res2 = client.post(
+            "/api/documents",
+            headers=rate_limit_headers,
+            files={"file": ("small_book_2.pdf", sample_pdf, "application/pdf")},
+            data={"category": "distributed", "source_type": "student_document"},
+        )
+        assert res2.status_code == 201
+        doc2_id = res2.json()["document_id"]
+
+        # 4. Third PDF hits client rate limit (HTTP 429)
+        res3 = client.post(
+            "/api/documents",
+            headers=rate_limit_headers,
+            files={"file": ("small_book_3.pdf", sample_pdf, "application/pdf")},
+            data={"category": "distributed", "source_type": "student_document"},
+        )
+        assert res3.status_code == 429
+        assert "maximum of 2 PDF" in res3.json()["detail"]
+
+        # 5. Deleting one PDF frees a slot
+        del_res = client.delete(f"/api/documents/{doc1_id}", headers=rate_limit_headers)
+        assert del_res.status_code == 200
+
+        # 6. Manual Small Book Size Limit enforcement (HTTP 413 when exceeding custom 0.1 MB limit)
+        oversized_pdf = b"%PDF-1.4\n" + (b"A" * (200 * 1024))  # ~200 KB > 0.1 MB
+        res_oversize = client.post(
+            "/api/documents",
+            headers=rate_limit_headers,
+            files={"file": ("too_large_book.pdf", oversized_pdf, "application/pdf")},
+            data={
+                "category": "distributed",
+                "source_type": "student_document",
+                "small_book_size_mb": "0.1",
+            },
+        )
+        assert res_oversize.status_code == 413
+        assert "exceeds the configured limit of 0.1 MB" in res_oversize.json()["detail"]
+
+        # 7. Manually increasing Small Book size limit (e.g. 1 MB) allows the 200 KB upload
+        res_allowed = client.post(
+            "/api/documents",
+            headers=rate_limit_headers,
+            files={"file": ("accepted_small_book.pdf", oversized_pdf, "application/pdf")},
+            data={
+                "category": "distributed",
+                "source_type": "student_document",
+                "small_book_size_mb": "1.0",
+            },
+        )
+        assert res_allowed.status_code == 201
+        doc3_id = res_allowed.json()["document_id"]
+
+        # Cleanup
+        client.delete(f"/api/documents/{doc2_id}", headers=rate_limit_headers)
+        client.delete(f"/api/documents/{doc3_id}", headers=rate_limit_headers)

@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     # Storage directory for local uploads fallback
     STORAGE_DIR: str = "./storage_uploads"
 
+    # Client Upload Rate Limits & Small Book Sizing
+    MAX_CLIENT_PDF_UPLOADS: int = 2
+    MAX_SMALL_BOOK_SIZE_MB: float = 5.0
+
     # Jina AI Hosted Embeddings
     JINA_API_KEY: str = "your_jina_api_key"
     JINA_EMBEDDING_MODEL: str = "jina-embeddings-v5-text-small"

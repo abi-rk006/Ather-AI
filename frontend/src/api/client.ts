@@ -312,7 +312,8 @@ class ApiClient {
     category: MaterialDocument['category'],
     subjectId?: string,
     sourceType: 'primary_textbook' | 'student_document' = 'student_document',
-    bookTitle?: string
+    bookTitle?: string,
+    smallBookSizeMb?: number
   ): Promise<MaterialDocument> {
     const formData = new FormData();
     formData.append('file', file);
@@ -323,6 +324,9 @@ class ApiClient {
     }
     if (bookTitle) {
       formData.append('book_title', bookTitle);
+    }
+    if (typeof smallBookSizeMb === 'number' && !Number.isNaN(smallBookSizeMb)) {
+      formData.append('small_book_size_mb', String(smallBookSizeMb));
     }
 
     const res = await fetch(`${API_BASE_URL}/documents`, {
@@ -412,7 +416,7 @@ class ApiClient {
     const saved = localStorage.getItem('ather_settings');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        return { ...INITIAL_SETTINGS, ...JSON.parse(saved) };
       } catch {
         // fallback
       }
@@ -422,6 +426,17 @@ class ApiClient {
 
   async saveSettings(settings: AppSettings): Promise<void> {
     localStorage.setItem('ather_settings', JSON.stringify(settings));
+    try {
+      await fetch(`${API_BASE_URL}/settings`, {
+        method: 'PATCH',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          smallBookMaxSizeMb: settings.smallBookMaxSizeMb,
+        }),
+      });
+    } catch {
+      // Offline / local fallback already saved in localStorage
+    }
   }
 
   async testLlmEndpoint(

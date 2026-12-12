@@ -27,6 +27,8 @@ class UserPreferences(BaseModel):
     llmApiKey: Optional[str] = None
     llmFallbackApiKey: Optional[str] = None
     fallbackEnabled: bool = True
+    smallBookMaxSizeMb: float = 5.0
+    maxClientPdfUploads: int = 2
     retrieval: RetrievalSettingsModel = Field(default_factory=RetrievalSettingsModel)
 
 
@@ -45,4 +47,5 @@ class UserPreferencesUpdate(BaseModel):
     llmApiKey: Optional[str] = None
     llmFallbackApiKey: Optional[str] = None
     fallbackEnabled: Optional[bool] = None
+    smallBookMaxSizeMb: Optional[float] = None
     retrieval: Optional[RetrievalSettingsModel] = None

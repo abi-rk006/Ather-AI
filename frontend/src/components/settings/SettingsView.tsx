@@ -940,6 +940,67 @@ export const SettingsView: React.FC = () => {
             </select>
           </div>
         </div>
+
+        {/* Client PDF Rate Limit & Small Book Size Setting */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-space-md pt-2 border-t border-surface-container">
+          <div className="p-space-md rounded-xl bg-surface-container-low border border-outline-variant/20 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-xs font-semibold text-on-surface">Client PDF Embedding Limit</span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-mono text-[10px] font-bold">
+                Max {settings.maxClientPdfUploads ?? 2} PDFs / Client
+              </span>
+            </div>
+            <p className="font-body text-[11px] text-on-surface-variant leading-relaxed">
+              Rate-limits client accounts to at most <strong>{settings.maxClientPdfUploads ?? 2} PDFs</strong> for Qdrant vector embedding. Delete an existing personal PDF to upload a replacement.
+            </p>
+          </div>
+
+          <div className="p-space-md rounded-xl bg-surface-container-low border border-outline-variant/20 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="font-label text-xs font-semibold text-on-surface">
+                Small Book Max File Size (MB)
+              </label>
+              <span className="px-2 py-0.5 rounded-md bg-primary-fixed text-primary font-mono text-xs font-bold">
+                {settings.smallBookMaxSizeMb ?? 5} MB
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0.5}
+                max={50}
+                step={0.5}
+                value={settings.smallBookMaxSizeMb ?? 5}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  if (!Number.isNaN(val)) {
+                    updateSettings({ smallBookMaxSizeMb: Math.max(0.5, Math.min(50, val)) });
+                  }
+                }}
+                className="w-28 px-3 py-1.5 rounded-lg bg-surface-container-lowest text-on-surface font-mono text-xs outline-none border border-outline-variant/30 focus:ring-2 focus:ring-primary/30"
+              />
+              <div className="flex items-center gap-1 flex-wrap">
+                {[2, 5, 10, 15].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => updateSettings({ smallBookMaxSizeMb: preset })}
+                    className={`px-2 py-1 rounded-md text-[10px] font-mono font-semibold border transition-colors ${
+                      (settings.smallBookMaxSizeMb ?? 5) === preset
+                        ? 'bg-primary text-on-primary border-primary'
+                        : 'bg-surface-container text-on-surface-variant border-outline-variant/30 hover:border-primary/40'
+                    }`}
+                  >
+                    {preset} MB
+                  </button>
+                ))}
+              </div>
+            </div>
+            <span className="text-[11px] text-outline font-label">
+              Manually controls the maximum PDF upload size allowed for small books (0.5–50 MB).
+            </span>
+          </div>
+        </div>
       </section>
 
       {/* Bottom Save / Reset Action Bar */}

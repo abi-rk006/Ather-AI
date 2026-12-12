@@ -19,10 +19,13 @@ interface MaterialsContextType {
     category: MaterialDocument['category'],
     subjectId?: string,
     sourceType?: 'primary_textbook' | 'student_document',
-    bookTitle?: string
+    bookTitle?: string,
+    smallBookSizeMb?: number
   ) => Promise<MaterialDocument>;
   deleteDocument: (id: string) => Promise<void>;
   reloadDocuments: () => Promise<void>;
+  clientPdfCount: number;
+  maxClientPdfUploads: number;
   isLoading: boolean;
 }
 
@@ -61,10 +64,18 @@ export const MaterialsProvider: React.FC<{ children: ReactNode }> = ({ children 
     category: MaterialDocument['category'],
     subjectId?: string,
     sourceType?: 'primary_textbook' | 'student_document',
-    bookTitle?: string
+    bookTitle?: string,
+    smallBookSizeMb?: number
   ) => {
     try {
-      const newDoc = await apiClient.uploadDocument(file, category, subjectId, sourceType, bookTitle);
+      const newDoc = await apiClient.uploadDocument(
+        file,
+        category,
+        subjectId,
+        sourceType,
+        bookTitle,
+        smallBookSizeMb
+      );
       setDocuments((prev) => [newDoc, ...prev]);
       setInspectedDoc(newDoc);
       return newDoc;
@@ -95,6 +106,11 @@ export const MaterialsProvider: React.FC<{ children: ReactNode }> = ({ children 
     return matchesCategory && matchesSearch;
   });
 
+  const maxClientPdfUploads = 2;
+  const clientPdfCount = documents.filter(
+    (d) => d.sourceType !== 'primary_textbook' && d.fileType.toLowerCase() === 'pdf'
+  ).length;
+
   return (
     <MaterialsContext.Provider
       value={{
@@ -111,6 +127,8 @@ export const MaterialsProvider: React.FC<{ children: ReactNode }> = ({ children 
         uploadDocument,
         deleteDocument,
         reloadDocuments: loadDocuments,
+        clientPdfCount,
+        maxClientPdfUploads,
         isLoading,
       }}
     >

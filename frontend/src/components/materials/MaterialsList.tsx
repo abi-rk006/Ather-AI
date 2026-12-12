@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useMaterials } from '../../context/MaterialsContext';
 import { useApp } from '../../context/AppContext';
 import { useChat } from '../../context/ChatContext';
+import { useSettings } from '../../context/SettingsContext';
 import { UploadModal } from './UploadModal';
 
 export const MaterialsList: React.FC = () => {
@@ -16,9 +17,12 @@ export const MaterialsList: React.FC = () => {
     inspectedDoc,
     setInspectedDoc,
     deleteDocument,
+    clientPdfCount,
+    maxClientPdfUploads,
   } = useMaterials();
   const { setIsUploadModalOpen, isSidebarOpen, setCurrentView, user } = useApp();
   const { sendMessage } = useChat();
+  const { settings } = useSettings();
 
   const isAdmin = user.role === 'admin';
   const [scopeFilter, setScopeFilter] = useState<'all' | 'textbooks' | 'personal'>('all');
@@ -98,6 +102,20 @@ export const MaterialsList: React.FC = () => {
 
           {/* Action buttons */}
           <div className="flex items-center gap-2 flex-wrap">
+            {!isAdmin && (
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-label font-semibold ${
+                  clientPdfCount >= maxClientPdfUploads
+                    ? 'bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/30'
+                    : 'bg-surface-container-low text-on-surface-variant border-outline-variant/30'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[15px]">picture_as_pdf</span>
+                <span>
+                  PDF Quota: {clientPdfCount}/{maxClientPdfUploads} • Small Book ≤ {settings.smallBookMaxSizeMb ?? 5} MB
+                </span>
+              </span>
+            )}
             {isAdmin && (
               <span className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/25 text-xs font-label font-bold">
                 <span className="material-symbols-outlined text-[16px]">admin_panel_settings</span>

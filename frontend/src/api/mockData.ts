@@ -29,6 +29,8 @@ export const INITIAL_SETTINGS: AppSettings = {
   maxTokens: 8192,
   defaultAnsweringMode: 'exam',
   defaultSearchScope: 'textbook_and_materials',
+  smallBookMaxSizeMb: 5,
+  maxClientPdfUploads: 2,
   retrieval: {
     retrievalMode: 'hybrid',
     hybridVectorWeight: 0.7,
